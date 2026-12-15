@@ -242,7 +242,8 @@ class MultiviewImageContractTests(unittest.TestCase):
             observed = {}
 
             def calibrate(frame_paths, da3_root, staging, extension_root, **_kwargs):
-                observed["order"] = [Image.open(path).getpixel((0, 0))[0] for path in frame_paths]
+                # MV frames center each subject in a square 1024 frame.
+                observed["order"] = [Image.open(path).getpixel((512, 512))[0] for path in frame_paths]
                 observed["da3"] = da3_root
                 transforms = staging / "transforms.json"
                 transforms.write_text(json.dumps({
@@ -293,7 +294,7 @@ class MultiviewImageContractTests(unittest.TestCase):
                 observed["manifest"] = json.loads(Path(kwargs["scene_manifest_path"]).read_text())
                 observed["order"] = [
                     Image.open(Path(kwargs["scene_manifest_path"]).parent / frame["file_path"])
-                    .getpixel((0, 0))[0]
+                    .getpixel((512, 512))[0]
                     for frame in observed["transforms"]["frames"]
                 ]
                 return workspace / "Workflows" / "result.glb"

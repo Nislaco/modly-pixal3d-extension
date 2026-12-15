@@ -204,7 +204,12 @@ class ExternalImageInputTests(unittest.TestCase):
                         self.assertTrue(manifest.parent.is_relative_to(self.workspace))
                         self.assertFalse(manifest.parent.is_relative_to(self.output))
                         with Image.open(manifest.parent / "0001.png") as image:
-                            self.assertEqual(image.getpixel((0, 0)), (0, 128, 0))
+                            if adapter == "mv":
+                                # MV frames center the subject in a square 1024 frame.
+                                self.assertEqual(image.size, (1024, 1024))
+                                self.assertEqual(image.getpixel((512, 512)), (0, 128, 0))
+                            else:
+                                self.assertEqual(image.getpixel((0, 0)), (0, 128, 0))
                         if adapter == "scene":
                             self.assertEqual(json.loads(manifest.read_text())["provenance"]["sourcePorts"], [1, 3])
                         if outcome != "success":

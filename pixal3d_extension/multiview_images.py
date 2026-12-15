@@ -9,11 +9,12 @@ import math
 import os
 import stat
 import tempfile
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageChops, UnidentifiedImageError
 
 from .scene_prepare import _run_worker, offline_environment, validate_da3_weights
 from .scene_prepare_contract import validate_workspace_output_parent
@@ -33,6 +34,11 @@ VIEW_ROLE_AZIMUTHS = {
     "left": 270,
     "front-left": 315,
 }
+MV_FRAME_SIZE = 1024
+MV_FRAME_MARGIN = 1.1
+MV_MIN_SUBJECT_FILL = 0.6
+_ALPHA_SUBJECT_THRESHOLD = 8
+_BACKGROUND_TOLERANCE = 24
 FILE_SHARE_READ = 0x00000001
 FILE_ATTRIBUTE_DIRECTORY = 0x00000010
 FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
@@ -435,6 +441,116 @@ def _stage_pngs(images: list[ValidatedImage], target: Path) -> list[Path]:
     return paths
 
 
+def _border_background(image: Image.Image) -> tuple[int, int, int]:
+    """Return the most common color on the outer border of an opaque view."""
+    width, height = image.size
+    border: list[tuple[int, int, int]] = []
+    boxes = (
+        (0, 0, width, 1), (0, height - 1, width, height),
+        (0, 1, 1, height - 1), (width - 1, 1, width, height - 1),
+    )
+    for box in boxes:
+        if box[2] > box[0] and box[3] > box[1]:
+            data = image.crop(box).tobytes()
+            border.extend(tuple(data[index:index + 3]) for index in range(0, len(data), 3))
+    return Counter(border).most_common(1)[0][0]
+
+
+def _subject_mode_and_box(image: Image.Image) -> tuple[str, tuple[int, int, int, int]]:
+    """Return the staged image mode and the subject box of one view.
+
+    A real alpha channel is the subject mask. A fully opaque view falls back to
+    the most common border color as background; every pixel that differs from
+    it is subject. A view without a detectable subject uses its whole frame.
+    """
+    width, height = image.size
+    whole = (0, 0, width, height)
+    if "A" in image.getbands():
+        alpha = image.getchannel("A")
+        if alpha.getextrema()[0] < 255:
+            box = alpha.point(lambda value: 255 if value > _ALPHA_SUBJECT_THRESHOLD else 0).getbbox()
+            return "RGBA", box or whole
+    rgb = image.convert("RGB")
+    background = Image.new("RGB", image.size, _border_background(rgb))
+    red, green, blue = ImageChops.difference(rgb, background).split()
+    strongest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    box = strongest.point(lambda value: 255 if value > _BACKGROUND_TOLERANCE else 0).getbbox()
+    return "RGB", box or whole
+
+
+def preflight_multiview_views(
+    images: list[ValidatedImage], role_provenance: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Warn when a view is not square or its subject fills too little of the frame.
+
+    The multi-view model reads square views where the subject spans about 1/1.1
+    of the frame. Small subjects in non-square views gave thin, needle-like
+    hands. The returned report is recorded as provenance, and its warnings are
+    reported to the user before generation.
+    """
+    views: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for index, item in enumerate(images, start=1):
+        role = None
+        if role_provenance is not None:
+            role = role_provenance[index - 1].get("role")
+        label = f"view {index} ({role})" if role else f"view {index}"
+        with Image.open(io.BytesIO(item.data)) as image:
+            image.load()
+            mode, box = _subject_mode_and_box(image)
+        left, top, right, bottom = box
+        fill = max(right - left, bottom - top) / max(item.width, item.height)
+        view_warnings: list[str] = []
+        if item.width != item.height:
+            view_warnings.append(f"{label} is {item.width}x{item.height}, not square")
+        if fill < MV_MIN_SUBJECT_FILL:
+            view_warnings.append(
+                f"{label} subject fills {round(fill * 100)}% of the frame "
+                f"(below {round(MV_MIN_SUBJECT_FILL * 100)}%)"
+            )
+        views.append({
+            "view": index, "role": role, "width": item.width, "height": item.height,
+            "square": item.width == item.height, "subjectBox": list(box), "mode": mode,
+            "subjectFill": round(fill, 4), "warnings": view_warnings,
+        })
+        warnings.extend(view_warnings)
+    return {
+        "frame": {"width": MV_FRAME_SIZE, "height": MV_FRAME_SIZE, "margin": MV_FRAME_MARGIN},
+        "warnings": warnings,
+        "views": views,
+    }
+
+
+def _stage_framed_pngs(
+    images: list[ValidatedImage], report: dict[str, Any], target: Path,
+) -> list[Path]:
+    """Pad and center each view into a square 1.1-margin frame before staging."""
+    frame_width = report["frame"]["width"]
+    frame_height = report["frame"]["height"]
+    limit = frame_width / report["frame"]["margin"]
+    paths: list[Path] = []
+    for index, (item, view) in enumerate(zip(images, report["views"], strict=True)):
+        destination = target / f"{index:04d}.png"
+        mode = view["mode"]
+        with Image.open(io.BytesIO(item.data)) as source:
+            source.load()
+            image = source.convert(mode) if source.mode != mode else source.copy()
+        left, top, right, bottom = view["subjectBox"]
+        subject_width, subject_height = right - left, bottom - top
+        scale = limit / max(subject_width, subject_height)
+        width = max(1, min(frame_width, round(subject_width * scale)))
+        height = max(1, min(frame_height, round(subject_height * scale)))
+        region = image.crop((left, top, right, bottom)).resize(
+            (width, height), Image.Resampling.LANCZOS,
+        )
+        background = (0, 0, 0, 0) if mode == "RGBA" else (0, 0, 0)
+        canvas = Image.new(mode, (frame_width, frame_height), background)
+        canvas.paste(region, ((frame_width - width) // 2, (frame_height - height) // 2))
+        canvas.save(destination, format="PNG")
+        paths.append(destination)
+    return paths
+
+
 def _apply_declared_view_roles(
     images: list[ValidatedImage],
     extra_image_paths: list[str | None],
@@ -528,7 +644,7 @@ def _write_declared_role_transforms(
             "cameraConvention": "blender-c2w",
             "cameraDistance": camera_distance,
             "viewFovDegrees": fov_degrees,
-            "framing": "object spans approximately 1/1.1 of every square view",
+            "framing": "views are padded and centered into a square frame; object spans approximately 1/1.1 of every square view",
             "viewLayout": "declared_roles",
             "viewRoles": role_provenance,
         },
@@ -631,6 +747,9 @@ def run_multiview_from_images(
     images = validate_ordered_images(primary_image_bytes, extra_image_paths, workspace_dir)
     images, role_provenance = _apply_declared_view_roles(images, extra_image_paths, params)
     _check_cancel(cancel_event)
+    framing = preflight_multiview_views(images, role_provenance)
+    if framing["warnings"] and progress_cb:
+        progress_cb(1, "View preflight warning: " + "; ".join(framing["warnings"]))
     extension_root = Path(__file__).resolve().parent.parent
     if role_provenance is None:
         if da3_root is None:
@@ -643,7 +762,7 @@ def run_multiview_from_images(
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".pixal3d-mv-images-", dir=workspace) as directory:
         staging = Path(directory)
-        frames = _stage_pngs(images, staging)
+        frames = _stage_framed_pngs(images, framing, staging)
         _check_cancel(cancel_event)
         if role_provenance is not None:
             if progress_cb:
@@ -656,6 +775,7 @@ def run_multiview_from_images(
                 "source": "ordered Modly image ports",
                 "cameraEstimator": "declared fixed orbit",
                 "viewLayout": "declared_roles", "viewRoles": role_provenance,
+                "viewFraming": framing,
             }
         else:
             if progress_cb:
@@ -667,6 +787,7 @@ def run_multiview_from_images(
             _validate_auto_camera_coverage(transforms_path)
             provenance = {
                 "source": "ordered Modly image ports", "cameraEstimator": "DA3 Base",
+                "viewFraming": framing,
             }
         (staging / "scene-manifest.json").write_text(json.dumps({
             "schema": "modly.scene-manifest.v1", "sceneRoot": ".",
