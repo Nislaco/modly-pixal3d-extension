@@ -78,7 +78,7 @@ class MultiviewImageContractTests(unittest.TestCase):
         params = {item["id"]: item for item in node["params_schema"]}
         self.assertNotIn("num_views", params)
         self.assertEqual(params["texture_size"]["default"], 1024)
-        self.assertEqual([item["value"] for item in params["texture_size"]["options"]], [1024, 2048])
+        self.assertEqual([item["value"] for item in params["texture_size"]["options"]], [1024, 2048, 4096])
         self.assertEqual(params["view_layout"]["default"], "auto")
         self.assertEqual(params["view_fov"]["default"], 20.0)
         self.assertEqual(params["view_fov"]["show_if"], {"view_layout": "declared_roles"})

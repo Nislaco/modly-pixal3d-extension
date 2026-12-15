@@ -58,7 +58,7 @@ test('multi-image node uses upstream ordered image ports and DA3 calibration wei
   assert.deepEqual(node?.input_labels, ['Primary view', 'View 2', 'View 3', 'View 4'])
   assert.deepEqual(node?.weight_groups, ['pixal3d-base', 'pixal3d-mv', 'da3-base'])
   const params = Object.fromEntries(node.params_schema.map((item) => [item.id, item]))
-  assert.deepEqual(params.texture_size.options.map((item) => item.value), [1024, 2048])
+  assert.deepEqual(params.texture_size.options.map((item) => item.value), [1024, 2048, 4096])
   assert.equal(params.texture_size.default, 1024)
   assert.equal(params.view_layout.default, 'auto')
   for (const id of ['image_role', 'image_2_role', 'image_3_role', 'image_4_role']) {

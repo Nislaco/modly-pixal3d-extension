@@ -2070,10 +2070,12 @@ test('texture_size schema is UI-compatible select with safe default', () => {
   assert.deepEqual(manifestParam.options, [
     { value: 1024, label: '1024' },
     { value: 2048, label: '2048' },
+    { value: 4096, label: '4096' },
   ])
   assert.match(manifestParam.tooltip, /final GLB texture atlas size/i)
   assert.match(manifestParam.tooltip, /1024.*reduces VRAM/i)
   assert.match(manifestParam.tooltip, /2048.*higher quality.*higher VRAM/i)
+  assert.match(manifestParam.tooltip, /4096.*most detail.*most VRAM/i)
 
   const generatorSchema = runPython(`
 import json
@@ -2088,10 +2090,12 @@ print(json.dumps(texture_size, sort_keys=True))
   assert.deepEqual(generatorSchema.options, [
     { value: 1024, label: '1024' },
     { value: 2048, label: '2048' },
+    { value: 4096, label: '4096' },
   ])
   assert.match(generatorSchema.tooltip, /final GLB texture atlas size/i)
   assert.match(generatorSchema.tooltip, /1024.*reduces VRAM/i)
   assert.match(generatorSchema.tooltip, /2048.*higher quality.*higher VRAM/i)
+  assert.match(generatorSchema.tooltip, /4096.*most detail.*most VRAM/i)
 })
 
 test('texture_size runtime parser scopes env override and passes safe value through pipeline factory', () => {
@@ -2106,8 +2110,10 @@ parsed = {
     'string_1024': _parse_texture_size('1024'),
     'string_2048_padded': _parse_texture_size(' 2048 '),
     'int_2048': _parse_texture_size(2048),
-    'invalid_string': _parse_texture_size('4096'),
-    'invalid_int': _parse_texture_size(4096),
+    'string_4096': _parse_texture_size('4096'),
+    'int_4096': _parse_texture_size(4096),
+    'unsupported_string': _parse_texture_size('3072'),
+    'unsupported_int': _parse_texture_size(3072),
     'bool_true': _parse_texture_size(True),
 }
 
@@ -2165,18 +2171,20 @@ print(json.dumps({
     bool_true: 1024,
     default_none: 1024,
     int_2048: 2048,
-    invalid_int: 1024,
-    invalid_string: 1024,
+    int_4096: 4096,
     string_1024: 1024,
     string_2048_padded: 2048,
+    string_4096: 4096,
+    unsupported_int: 1024,
+    unsupported_string: 1024,
   })
   assert.equal(result.absent_during, '2048')
   assert.equal(result.absent_after, false)
   assert.equal(result.existing_during, '1024')
   assert.equal(result.existing_after, '2048')
   assert.equal(result.status, 'completed')
-  assert.equal(result.pipeline_texture_size, 1024)
-  assert.equal(result.params_texture_size, 1024)
+  assert.equal(result.pipeline_texture_size, 4096)
+  assert.equal(result.params_texture_size, 4096)
 })
 
 test('runtime scopes PIXAL3D_TEXTURE_SIZE around upstream run_inference without unsupported kwargs', () => {
@@ -2337,6 +2345,8 @@ try:
     env_2048_caps_4096 = postprocess._effective_texture_size(4096)
     env_2048_preserves_lower_caller = postprocess._effective_texture_size(1024)
     os.environ[env_key] = '4096'
+    env_4096_lower_caller = postprocess._effective_texture_size(2048)
+    os.environ[env_key] = '3072'
     invalid_env = postprocess._effective_texture_size(2048)
 finally:
     if previous is None:
@@ -2350,6 +2360,7 @@ print(json.dumps({
     'env_1024_caps_4096': env_1024_caps_4096,
     'env_2048_caps_4096': env_2048_caps_4096,
     'env_2048_preserves_lower_caller': env_2048_preserves_lower_caller,
+    'env_4096_lower_caller': env_4096_lower_caller,
     'invalid_env': invalid_env,
 }, sort_keys=True))
 `)
@@ -2358,9 +2369,10 @@ print(json.dumps({
     env_1024_caps_4096: 1024,
     env_2048_caps_4096: 2048,
     env_2048_preserves_lower_caller: 1024,
+    env_4096_lower_caller: 2048,
     invalid_env: 1024,
     no_override_2048: 2048,
-    no_override_4096: 2048,
+    no_override_4096: 4096,
   })
 })
 

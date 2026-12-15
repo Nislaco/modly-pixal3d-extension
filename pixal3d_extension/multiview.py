@@ -486,7 +486,7 @@ def _parse_texture_size(value: Any) -> int:
         parsed = int(value) if value is not None else 1024
     except (TypeError, ValueError):
         return 1024
-    return parsed if parsed in (1024, 2048) else 1024
+    return parsed if parsed in (1024, 2048, 4096) else 1024
 
 
 def run_multiview(

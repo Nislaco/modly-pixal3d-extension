@@ -292,8 +292,8 @@ def run_inference(
     progress_cb=None,
     cancel_event=None,
 ):
-    if texture_size not in (1024, 2048):
-        raise ValueError("texture_size must be 1024 or 2048")
+    if texture_size not in (1024, 2048, 4096):
+        raise ValueError("texture_size must be 1024, 2048 or 4096")
 
     def stage(percent, label):
         if cancel_event is not None and cancel_event.is_set():
@@ -381,7 +381,7 @@ if __name__ == "__main__":
                         help="Enable low-VRAM mode: models stay on CPU and are loaded to GPU on-demand per stage.")
     parser.add_argument("--resolution", type=int, default=-1,
                         help="Pipeline resolution (1024 or 1536). Default: 1024 if --low_vram, else 1536.")
-    parser.add_argument("--texture_size", type=int, choices=(1024, 2048), default=1024,
+    parser.add_argument("--texture_size", type=int, choices=(1024, 2048, 4096), default=1024,
                         help="Final GLB texture atlas size (default: 1024).")
 
     args = parser.parse_args()

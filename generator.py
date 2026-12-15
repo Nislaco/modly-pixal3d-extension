@@ -402,8 +402,9 @@ class Pixal3DGenerator(BaseGenerator):
                 "options": [
                     {"value": 1024, "label": "1024"},
                     {"value": 2048, "label": "2048"},
+                    {"value": 4096, "label": "4096"},
                 ],
-                "tooltip": "Final GLB texture atlas size. 1024 reduces VRAM during final texturing; 2048 is higher quality and uses higher VRAM.",
+                "tooltip": "Final GLB texture atlas size. 1024 reduces VRAM during final texturing; 2048 is higher quality and uses higher VRAM; 4096 gives the most detail and uses the most VRAM.",
             },
             {
                 "id": "seed",
