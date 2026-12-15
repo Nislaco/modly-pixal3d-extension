@@ -762,7 +762,9 @@ class Pixal3DGenerator(BaseGenerator):
             if not isinstance(extra_image_paths, list):
                 raise ValueError("Pixal3D MV requires extra_image_paths from Modly's ordered multiple-image ports")
             self._raise_if_generation_cancelled(cancel_evt)
-            validate_ordered_images(bytes(image_or_job), extra_image_paths, self.workspace_dir)
+            validate_ordered_images(
+                bytes(image_or_job), extra_image_paths, self.workspace_dir, progress_cb=progress_cb,
+            )
             mv_root = self._model_source()
             base_root = self._base_source()
             naf_path = self._prepare_generation_assets(cancel_evt, params=values)

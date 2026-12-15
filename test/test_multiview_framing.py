@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from generator import Pixal3DGenerator
 from pixal3d_extension.multiview_images import (
     _decode,
     _stage_framed_pngs,
@@ -140,6 +141,44 @@ class MultiviewFramingTests(unittest.TestCase):
             self.assertTrue(warnings[0].startswith("View preflight warning: "))
             self.assertIn("view 1 (front) is 320x240, not square", warnings[0])
             self.assertIn("view 2 (left) subject fills 25% of the frame", warnings[0])
+
+    def test_preflight_warns_before_different_view_sizes_stop_the_run(self):
+        expected = (
+            "View preflight warning: views differ in size (view 1 is 1024x1024, view 2 is 1280x1024); "
+            "all views must have the same width and height"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = root / "workspace"
+            inputs = workspace / "Workflows" / "inputs"
+            inputs.mkdir(parents=True)
+            second = inputs / "left.png"
+            second.write_bytes(rgba_view((1280, 1024), (100, 60, 64, 80), (30, 120, 200, 255)))
+            primary = rgba_view((1024, 1024), (100, 60, 64, 80))
+            params = {"view_layout": "declared_roles", "image_role": "front", "image_2_role": "left"}
+
+            progress = []
+            with self.assertRaisesRegex(ValueError, "matching dimensions"):
+                run_multiview_from_images(
+                    primary_image_bytes=primary, extra_image_paths=[str(second)],
+                    workspace_dir=workspace, output_dir=workspace / "Workflows",
+                    da3_root=None, mv_root=root / "mv", base_root=root / "base",
+                    naf_path=root / "naf.pth", params=params,
+                    progress_cb=lambda pct, message="": progress.append((pct, message)),
+                )
+            self.assertEqual(progress, [(1, expected)])
+
+            # The generator validates the inputs first; it must pass the same warning to the user.
+            generator = Pixal3DGenerator(root / "models")
+            generator.workspace_dir = workspace
+            generator.MODEL_NODE_ID = "generate-mv"
+            progress = []
+            with self.assertRaisesRegex(ValueError, "matching dimensions"):
+                generator.generate(
+                    primary, {**params, "extra_image_paths": [str(second)]},
+                    progress_cb=lambda pct, message="": progress.append((pct, message)),
+                )
+            self.assertEqual(progress, [(1, expected)])
 
 
 if __name__ == "__main__":

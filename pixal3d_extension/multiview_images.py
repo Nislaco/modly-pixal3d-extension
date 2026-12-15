@@ -394,6 +394,7 @@ def _workspace_file(raw: object, workspace: Path, label: str) -> tuple[Path, byt
 def validate_ordered_images(
     primary_image_bytes: bytes, extra_image_paths: object, workspace_dir: str | Path,
     *, max_connected: int = 3, purpose: str = "Pixal3D MV",
+    progress_cb: Callable[[int, str], None] | None = None,
 ) -> list[ValidatedImage]:
     workspace = Path(workspace_dir).resolve(strict=True)
     if not isinstance(extra_image_paths, list):
@@ -426,7 +427,14 @@ def validate_ordered_images(
         raise ValueError(f"{purpose} connected images must not contain duplicate content")
     dimensions = {(image.width, image.height) for image in images}
     if len(dimensions) != 1:
-        raise ValueError(f"{purpose} connected images must have matching dimensions")
+        sizes = ", ".join(
+            f"view {index} is {image.width}x{image.height}"
+            for index, image in enumerate(images, start=1)
+        )
+        if progress_cb:
+            progress_cb(1, f"View preflight warning: views differ in size ({sizes}); "
+                          "all views must have the same width and height")
+        raise ValueError(f"{purpose} connected images must have matching dimensions ({sizes})")
     return images
 
 
@@ -744,7 +752,9 @@ def run_multiview_from_images(
     """Build declared or estimated ordered cameras, then run the calibrated MV cascade."""
 
     _check_cancel(cancel_event)
-    images = validate_ordered_images(primary_image_bytes, extra_image_paths, workspace_dir)
+    images = validate_ordered_images(
+        primary_image_bytes, extra_image_paths, workspace_dir, progress_cb=progress_cb,
+    )
     images, role_provenance = _apply_declared_view_roles(images, extra_image_paths, params)
     _check_cancel(cancel_event)
     framing = preflight_multiview_views(images, role_provenance)
